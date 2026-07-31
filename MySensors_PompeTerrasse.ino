@@ -4,7 +4,17 @@
 
 // Enable debug prints to serial monitor
 //#define MY_DEBUG
+#define CUVE_BLEUE
+
+#if defined(CUVE_BLEUE)
 #define MY_NODE_ID 4
+String chainePresentation = "Shaton Cuve bleue";
+#elif defined(CUVE_VERTE)
+#define MY_NODE_ID 5
+String chainePresentation = "Shaton Cuve verte";
+#else
+Erreur
+#endif
 #define MY_REPEATER_FEATURE
 
 #include <MyConfigFlea.h>
@@ -14,6 +24,7 @@
 #include <OneWire.h>
 
 
+#if defined(CUVE_BLEUE)
 static const uint8_t ds18b20Pin = A2;
 OneWire oneWire(ds18b20Pin); // Setup a oneWire instance to communicate with any OneWire devices (not just Maxim/Dallas temperature ICs)
 DallasTemperature dsTemp(&oneWire); // Pass the oneWire reference to Dallas Temperature.
@@ -22,19 +33,17 @@ DeviceAddress exterieurTemperature;
 DeviceAddress pompeTemperature;
 DeviceAddress bassinTemperature;
 uint8_t numberOfTemp = 0;
+#endif
 
 enum
 {
-    pinPompeBleue = 6,
-    pinPompeVerte = A1,
-    PIN_CUVE_BLEUE_HAUT = 2,
-    PIN_CUVE_BLEUE_BAS = 3,
-    PIN_CUVE_VERTE_HAUT = 4,
-    PIN_CUVE_VERTE_BAS = 5
+    pinPompe = 6,
+    PIN_CUVE_HAUT = 2,
+    PIN_CUVE_BAS = 3,
 };
 
-String chainePresentation = "Shaton Terrasse";
 
+#if defined(CUVE_BLEUE)
 void printAdresse(DeviceAddress& adresse)
 {
     for (uint8_t i = 0; i < 8; i++)
@@ -45,12 +54,14 @@ void printAdresse(DeviceAddress& adresse)
         if (i < 7) Serial.print(", ");
     }
 }
+#endif
 
 bool cuvePrincipalePleine = false;
 
 void before()
 {
     cuvePrincipalePleine = false;
+#if defined(CUVE_BLEUE)
     // Startup up the OneWire library
     dsTemp.begin();
     dsTemp.setResolution(12);
@@ -106,27 +117,40 @@ void before()
     bassinTemperature[5] = 0x17;
     bassinTemperature[6] = 0x01;
     bassinTemperature[7] = 0x01;
-    // On force les 3 températures
-    numberOfTemp = 3;
-    // On éteint les pompes
-    pinMode(pinPompeBleue, OUTPUT);
-    digitalWrite(pinPompeBleue, LOW);
-    pinMode(pinPompeVerte, OUTPUT);
-    digitalWrite(pinPompeVerte, LOW);
+#endif
+//    // On force les 3 températures
+//    numberOfTemp = 1;
+    // On éteint la pompe
+    pinMode(pinPompe, OUTPUT);
+    digitalWrite(pinPompe, LOW);
 }
 
 enum {
     CHILD_ID_TEMP_EXTERIEUR,
     CHILD_ID_TEMP_POMPE,
     CHILD_ID_TEMP_BASSIN,
-    CHILD_ID_CUVE_BLEUE_HAUT,
-    CHILD_ID_CUVE_BLEUE_BAS,
-    CHILD_ID_POMPE_BLEUE,
-    CHILD_ID_CUVE_VERTE_HAUT,
-    CHILD_ID_CUVE_VERTE_BAS,
-    CHILD_ID_POMPE_VERTE,
+    CHILD_ID_CUVE_HAUT,
+    CHILD_ID_CUVE_BAS,
+    CHILD_ID_POMPE,
     CHILD_ID_CUVE_PRINCIPALE_PLEINE
 };
+
+static const long cycleMs = 2500;
+static const uint8_t cycleCountSize = 6 * (60000 / cycleMs);
+
+#if defined(CUVE_BLEUE)
+MyMessage temperatureExterieurMsg(CHILD_ID_TEMP_EXTERIEUR, V_TEMP);
+MyMessage temperaturePompeBleueMsg(CHILD_ID_TEMP_POMPE, V_TEMP);
+MyMessage temperatureBassinMsg(CHILD_ID_TEMP_BASSIN, V_TEMP);
+DataAverage temperatureExterieurAverage(cycleCountSize);
+DataAverage temperaturePompeAverage(cycleCountSize);
+DataAverage temperatureBassinAverage(cycleCountSize);
+#endif
+MyMessage cuveHautMsg(CHILD_ID_CUVE_HAUT, V_STATUS);
+MyMessage cuveBasMsg(CHILD_ID_CUVE_BAS, V_STATUS);
+MyMessage pompeMsg(CHILD_ID_POMPE, V_STATUS);
+MyMessage cuvePrincipalePleineMsg(CHILD_ID_CUVE_PRINCIPALE_PLEINE, V_STATUS);
+
 
 void presentation()
 {
@@ -135,26 +159,44 @@ void presentation()
     sendSketchInfo(chainePresentation.c_str(), "1.0");
 
     // Register all sensors to gateway (they will be created as child devices)
+#if defined(CUVE_BLEUE)
     present(CHILD_ID_TEMP_EXTERIEUR, S_TEMP, "Extérieur");
     present(CHILD_ID_TEMP_POMPE, S_TEMP, "Pompe");
     present(CHILD_ID_TEMP_BASSIN, S_TEMP, "Bassin");
-    present(CHILD_ID_POMPE_BLEUE, S_BINARY, "Pompe bleue");
-    present(CHILD_ID_CUVE_BLEUE_HAUT, S_BINARY, "Plein cuve Bleue");
-    present(CHILD_ID_CUVE_BLEUE_BAS, S_BINARY, "Vide cuve Bleue");
-    present(CHILD_ID_POMPE_VERTE, S_BINARY, "Pompe Verte");
-    present(CHILD_ID_CUVE_VERTE_HAUT, S_BINARY, "Plein cuve Verte");
-    present(CHILD_ID_CUVE_VERTE_BAS, S_BINARY, "Vide cuve Verte");
+    float temperatureExterieur;
+    if (processTemperature(temperatureExterieur, exterieurTemperature, temperatureExterieurAverage))
+    {
+        send(temperatureExterieurMsg.set(temperatureExterieur, 1));
+    }
+
+    float temperaturePompe;
+    if (processTemperature(temperaturePompe, pompeTemperature, temperaturePompeAverage))
+    {
+        send(temperaturePompeBleueMsg.set(temperaturePompe, 1));
+    }
+
+    float temperatureBassin;
+    if (processTemperature(temperatureBassin, bassinTemperature, temperatureBassinAverage))
+    {
+        send(temperatureBassinMsg.set(temperatureBassin, 1));
+    }
+#endif
+    present(CHILD_ID_POMPE, S_BINARY, "Pompe");
+    present(CHILD_ID_CUVE_HAUT, S_BINARY, "Plein cuv");
+    present(CHILD_ID_CUVE_BAS, S_BINARY, "Vide cuve");
     present(CHILD_ID_CUVE_PRINCIPALE_PLEINE, S_BINARY, "Plein cuve Principale");
 }
 
 void setup()
 {
+#if defined(CUVE_BLEUE)
     if (numberOfTemp > 0)
     {
         dsTemp.begin();
         // requestTemperatures() will not block current thread
         dsTemp.setWaitForConversion(false);
     }
+#endif
     //    // Capteurs de hauteur d'eau
     // Il faut des pulldown externes
     //    pinMode(PIN_CUVE_BLEUE_HAUT, INPUT_PULLUP);
@@ -164,23 +206,7 @@ void setup()
 
 }
 
-MyMessage temperatureExterieurMsg(CHILD_ID_TEMP_EXTERIEUR, V_TEMP);
-MyMessage temperaturePompeBleueMsg(CHILD_ID_TEMP_POMPE, V_TEMP);
-MyMessage temperatureBassinMsg(CHILD_ID_TEMP_BASSIN, V_TEMP);
-MyMessage cuveBleueHautMsg(CHILD_ID_CUVE_BLEUE_HAUT, V_STATUS);
-MyMessage cuveBleueBasMsg(CHILD_ID_CUVE_BLEUE_BAS, V_STATUS);
-MyMessage pompeBleueMsg(CHILD_ID_POMPE_BLEUE, V_STATUS);
-MyMessage cuveVerteHautMsg(CHILD_ID_CUVE_VERTE_HAUT, V_STATUS);
-MyMessage cuveVerteBasMsg(CHILD_ID_CUVE_VERTE_BAS, V_STATUS);
-MyMessage pompeVerteMsg(CHILD_ID_POMPE_VERTE, V_STATUS);
-MyMessage cuvePrincipalePleineMsg(CHILD_ID_CUVE_PRINCIPALE_PLEINE, V_STATUS);
-
-static const long cycleMs = 2500;
-static const uint8_t cycleCountSize = 6 * (60000 / cycleMs);
-DataAverage temperatureExterieurAverage(cycleCountSize);
-DataAverage temperaturePompeAverage(cycleCountSize);
-DataAverage temperatureBassinAverage(cycleCountSize);
-
+#if defined(CUVE_BLEUE)
 bool processTemperature(float& temperature, const DeviceAddress& device, DataAverage& dataAverage)
 {
     bool retour = true;
@@ -200,6 +226,7 @@ bool processTemperature(float& temperature, const DeviceAddress& device, DataAve
     }
     return retour;
 }
+#endif
 
 void loop()
 {
@@ -207,100 +234,58 @@ void loop()
     static bool startup = true;
     static uint8_t cycleCount = 0; // compteur de cycle pour la moyenne 6 minutes
 
+#if defined(CUVE_BLEUE)
     dsTemp.requestTemperatures();
     sleep(preReadMs);
 
     float temperatureExterieur;
-    if (processTemperature(temperatureExterieur, exterieurTemperature, temperatureExterieurAverage) && startup)
-    {
-        send(temperatureExterieurMsg.set(temperatureExterieur, 1));
-    }
+    processTemperature(temperatureExterieur, exterieurTemperature, temperatureExterieurAverage);
 
     float temperaturePompe;
-    if (processTemperature(temperaturePompe, pompeTemperature, temperaturePompeAverage) && startup)
-    {
-        send(temperaturePompeBleueMsg.set(temperaturePompe, 1));
-    }
+    processTemperature(temperaturePompe, pompeTemperature, temperaturePompeAverage);
 
     float temperatureBassin;
-    if (processTemperature(temperatureBassin, bassinTemperature, temperatureBassinAverage) && startup)
-    {
-      send(temperatureBassinMsg.set(temperatureBassin, 1));
-    }
-
-    bool cuveBleueHaut = digitalRead(PIN_CUVE_BLEUE_HAUT) == HIGH;
-    bool cuveBleueBas = digitalRead(PIN_CUVE_BLEUE_BAS) != HIGH;
-    bool cuveVerteHaut = digitalRead(PIN_CUVE_VERTE_HAUT) == HIGH;
-    bool cuveVerteBas = digitalRead(PIN_CUVE_VERTE_BAS) != HIGH;
-    static bool pompeBleueOnMemo = false;
-    bool pompeBleueOn = pompeBleueOnMemo;
-    static bool pompeVerteOnMemo = false;
-    bool pompeVerteOn = pompeVerteOnMemo;
+    processTemperature(temperatureBassin, bassinTemperature, temperatureBassinAverage);
+#endif
+    bool cuveHaut = digitalRead(PIN_CUVE_HAUT) == HIGH;
+    bool cuveBas = digitalRead(PIN_CUVE_BAS) != HIGH;
+    static bool pompeOnMemo = false;
+    bool pompeOn = pompeOnMemo;
     if (startup)
     {
-        send(cuveBleueBasMsg.set(cuveBleueBas, 0));
-        send(cuveBleueHautMsg.set(cuveBleueHaut, 0));
-        send(pompeBleueMsg.set(pompeBleueOn, 0));
-        send(cuveVerteBasMsg.set(cuveVerteBas, 0));
-        send(cuveVerteHautMsg.set(cuveVerteHaut, 0));
-        send(pompeVerteMsg.set(pompeVerteOn, 0));
+        send(cuveBasMsg.set(cuveBas, 0));
+        send(cuveHautMsg.set(cuveHaut, 0));
+        send(pompeMsg.set(pompeOn, 0));
         send(cuvePrincipalePleineMsg.set(cuvePrincipalePleine, 0));
     }
-    if (cuveBleueHaut && !cuvePrincipalePleine)
+    if (cuveHaut && !cuvePrincipalePleine)
     {
         // On alume le pompe
-        pompeBleueOn = true;
-        digitalWrite(pinPompeBleue, HIGH);
+        pompeOn = true;
+        digitalWrite(pinPompe, HIGH);
     }
-    if (cuveBleueBas || cuvePrincipalePleine)
+    if (cuveBas || cuvePrincipalePleine)
     {
         // On éteint le pompe
-        pompeBleueOn = false;
-        digitalWrite(pinPompeBleue, LOW);
+        pompeOn = false;
+        digitalWrite(pinPompe, LOW);
     }
-    if (pompeBleueOn != pompeBleueOnMemo)
+    if (pompeOn != pompeOnMemo)
     {
-        pompeBleueOnMemo = pompeBleueOn;
-        send(pompeBleueMsg.set(pompeBleueOn, 0));
-    }
-    if (cuveVerteHaut && !cuvePrincipalePleine)
-    {
-        // On alume le pompe
-        pompeVerteOn = true;
-        digitalWrite(pinPompeVerte, HIGH);
-    }
-    if (cuveVerteBas || cuvePrincipalePleine)
-    {
-        // On éteint le pompe
-        pompeVerteOn = false;
-        digitalWrite(pinPompeVerte, LOW);
-    }
-    if (pompeVerteOn != pompeVerteOnMemo)
-    {
-        pompeVerteOnMemo = pompeVerteOn;
-        send(pompeVerteMsg.set(pompeVerteOn, 0));
+        pompeOnMemo = pompeOn;
+        send(pompeMsg.set(pompeOn, 0));
     }
 #ifdef MY_DEBUG
     Serial.print("Haut: lu = ");
-    Serial.print(digitalRead(PIN_CUVE_BLEUE_HAUT));
+    Serial.print(digitalRead(PIN_CUVE_HAUT));
     Serial.print(", plein = ");
-    Serial.println(cuveBleueHaut);
+    Serial.println(cuveHaut);
     Serial.print("Bas: lu = ");
-    Serial.print(digitalRead(PIN_CUVE_BLEUE_BAS));
+    Serial.print(digitalRead(PIN_CUVE_BAS));
     Serial.print(", vide = ");
-    Serial.println(cuveBleueBas);
+    Serial.println(cuveBas);
     Serial.print("Pompe: ");
-    Serial.println(pompeBleueOn);
-    Serial.print("Haut: lu = ");
-    Serial.print(digitalRead(PIN_CUVE_VERTE_HAUT));
-    Serial.print(", plein = ");
-    Serial.println(cuveVerteHaut);
-    Serial.print("Bas: lu = ");
-    Serial.print(digitalRead(PIN_CUVE_VERTE_BAS));
-    Serial.print(", vide = ");
-    Serial.println(cuveVerteBas);
-    Serial.print("Pompe: ");
-    Serial.println(pompeVerteOn);
+    Serial.println(pompeOn);
 #endif
 
     if (startup)
@@ -311,6 +296,7 @@ void loop()
     cycleCount++;
     if (cycleCount == cycleCountSize)
     {
+#if defined(CUVE_BLEUE)
         if (temperatureExterieurAverage.sampleCount() > cycleCountSize / 2)
         {
             send(temperatureExterieurMsg.set(temperatureExterieurAverage.average(), 1));
@@ -323,12 +309,10 @@ void loop()
         {
             send(temperatureBassinMsg.set(temperatureBassinAverage.average(), 1));
         }
-        send(cuveBleueBasMsg.set(cuveBleueBas, 0));
-        send(cuveBleueHautMsg.set(cuveVerteHaut, 0));
-        send(pompeBleueMsg.set(pompeBleueOn, 0));
-        send(cuveVerteBasMsg.set(cuveVerteBas, 0));
-        send(cuveVerteHautMsg.set(cuveVerteHaut, 0));
-        send(pompeVerteMsg.set(pompeVerteOn, 0));
+#endif
+        send(cuveBasMsg.set(cuveBas, 0));
+        send(cuveHautMsg.set(cuveHaut, 0));
+        send(pompeMsg.set(pompeOn, 0));
         send(cuvePrincipalePleineMsg.set(cuvePrincipalePleine, 0));
         cycleCount = 0;
     }
@@ -344,12 +328,9 @@ void receive(const MyMessage &message)
         switch(message.getSensor())
         {
         default:
-        case CHILD_ID_CUVE_BLEUE_HAUT:
-        case CHILD_ID_CUVE_BLEUE_BAS:
-        case CHILD_ID_POMPE_BLEUE:
-        case CHILD_ID_CUVE_VERTE_HAUT:
-        case CHILD_ID_CUVE_VERTE_BAS:
-        case CHILD_ID_POMPE_VERTE:
+        case CHILD_ID_CUVE_HAUT:
+        case CHILD_ID_CUVE_BAS:
+        case CHILD_ID_POMPE:
             break;
         case CHILD_ID_CUVE_PRINCIPALE_PLEINE:
             cuvePrincipalePleine = message.getBool();
